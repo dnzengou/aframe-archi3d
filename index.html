@@ -62,6 +62,8 @@
   <!-- Modern A-Frame + AR.js -->
   <script src="https://cdn.jsdelivr.net/npm/aframe@1.5.0/dist/aframe-master.min.js"></script>
   <script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.5/aframe/build/aframe-ar.js"></script>
+  <!-- QR code generator (tiny, versioned) for phone hand-off -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 
   <style>
     :root {
@@ -194,6 +196,20 @@
 
     /* Keyboard focus */
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* Drop zone */
+    .dropzone { position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,0.65); display: grid; place-items: center; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+    .dropzone[hidden] { display: none; }
+    .dropzone-inner { border: 2px dashed var(--accent); border-radius: 18px; padding: 40px 48px; color: #fff; text-align: center; font-size: 1rem; background: rgba(16,18,22,0.6); }
+    .dropzone-icon { font-size: 3rem; margin-bottom: 8px; color: var(--accent); }
+
+    /* Modal */
+    .modal { position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,0.55); display: grid; place-items: center; padding: 20px; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+    .modal[hidden] { display: none; }
+
+    /* HTTPS warning */
+    .warn { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top, 0)); transform: translateX(-50%); z-index: 65; background: #ffb86b; color: #241300; padding: 10px 14px; border-radius: 10px; box-shadow: var(--shadow); font-size: 0.9rem; max-width: 92vw; }
+    .warn[hidden] { display: none; }
   </style>
 </head>
 <body>
@@ -202,8 +218,8 @@
   <header class="topbar" role="banner">
     <div class="brand"><span class="brand-dot" aria-hidden="true"></span><span>ArchiAR</span></div>
     <div class="actions">
-      <button class="btn" id="btn-mode" aria-pressed="false" title="Toggle between 3D preview and marker AR">3D preview</button>
-      <button class="btn" id="btn-help" title="Open onboarding">?</button>
+      <button class="btn primary" id="btn-mode" aria-pressed="false" title="Toggle between 3D preview and marker AR">Switch to AR</button>
+      <button class="btn" id="btn-help" title="Open onboarding" aria-label="Help">?</button>
     </div>
   </header>
 
@@ -215,7 +231,7 @@
       <ol class="steps" aria-label="Three steps to get started">
         <li class="step"><span class="n">1</span><span class="t"><strong>Explore</strong> the demo in <em>3D preview</em>: drag to rotate on desktop, tilt your phone on mobile.</span></li>
         <li class="step"><span class="n">2</span><span class="t"><strong>Switch to AR</strong>. Print a <a href="https://stemkoski.github.io/AR-Examples/markers/hiro.png" target="_blank" rel="noopener">Hiro marker</a> or show it on another screen, then point your camera.</span></li>
-        <li class="step"><span class="n">3</span><span class="t"><strong>Load your model</strong>: append <code>?model=URL</code> to this page (GLB/GLTF, CORS-enabled).</span></li>
+        <li class="step"><span class="n">3</span><span class="t"><strong>Load your model</strong>: drag a <code>.glb</code> onto the page, click <em>Load model</em>, or append <code>?model=URL</code>. Your file stays on your device.</span></li>
       </ol>
       <div class="row">
         <span class="muted">Camera is used only for AR, locally on your device.</span>
@@ -233,7 +249,9 @@
 
   <!-- Mode bar -->
   <div class="modebar">
-    <button class="btn" id="btn-reset" title="Reset view">Reset view</button>
+    <button class="btn" id="btn-load" title="Load a local GLB/GLTF file">Load model</button>
+    <button class="btn" id="btn-qr" title="Open on your phone">Share · QR</button>
+    <button class="btn" id="btn-reset" title="Reset view">Reset</button>
   </div>
 
   <!-- Credibility signal -->
@@ -247,6 +265,36 @@
     <div class="bubble" id="companion-bubble" hidden></div>
     <button class="companion-fab" id="btn-companion" title="Tips from your AR guide" aria-label="AR guide">✦</button>
   </aside>
+
+  <!-- Hidden file picker for Load model -->
+  <input type="file" id="file-picker" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" hidden>
+
+  <!-- Drop zone overlay (shown while dragging a file) -->
+  <div class="dropzone" id="dropzone" hidden>
+    <div class="dropzone-inner">
+      <div class="dropzone-icon" aria-hidden="true">⬇</div>
+      <div><strong>Drop your GLB or GLTF</strong><br><span class="muted">File stays on your device</span></div>
+    </div>
+  </div>
+
+  <!-- QR modal -->
+  <div class="modal" id="qr-modal" hidden role="dialog" aria-modal="true" aria-labelledby="qr-title">
+    <div class="card" style="width:min(380px,92vw);">
+      <h1 id="qr-title" style="font-size:1.1rem;">Open on your phone</h1>
+      <p>Scan with your camera. The link includes your current model and mode.</p>
+      <div id="qr-code" style="display:grid;place-items:center;padding:10px;background:#fff;border-radius:10px;"></div>
+      <p class="muted" id="qr-url" style="word-break:break-all;font-size:0.78rem;margin-top:10px;"></p>
+      <div class="row" style="margin-top:8px;">
+        <button class="btn" id="qr-copy">Copy link</button>
+        <button class="btn primary" id="qr-close">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HTTPS warning banner (shown only when AR is requested over http) -->
+  <div class="warn" id="https-warn" hidden>
+    AR needs HTTPS. Open this page over https:// (or use <code>ngrok http</code> locally) to enable the camera.
+  </div>
 
   <!-- Toast -->
   <div class="toast" id="toast" hidden></div>
@@ -310,6 +358,16 @@
     const btnMode = document.getElementById('btn-mode');
     const btnReset = document.getElementById('btn-reset');
     const btnHelp = document.getElementById('btn-help');
+    const btnLoad = document.getElementById('btn-load');
+    const btnQR = document.getElementById('btn-qr');
+    const filePicker = document.getElementById('file-picker');
+    const dropzone = document.getElementById('dropzone');
+    const qrModal = document.getElementById('qr-modal');
+    const qrCode = document.getElementById('qr-code');
+    const qrUrl = document.getElementById('qr-url');
+    const qrCopy = document.getElementById('qr-copy');
+    const qrClose = document.getElementById('qr-close');
+    const httpsWarn = document.getElementById('https-warn');
     const onboarding = document.getElementById('onboarding');
     const obStart = document.getElementById('ob-start');
     const toast = document.getElementById('toast');
@@ -339,22 +397,31 @@
 
     // Mode switching
     function setMode(next) {
+      // Guard: AR requires secure context (except localhost) + MediaDevices
+      if (next === 'ar') {
+        const secure = window.isSecureContext || ['localhost','127.0.0.1'].includes(location.hostname);
+        const hasCam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+        if (!secure || !hasCam) {
+          httpsWarn.hidden = false;
+          setTimeout(() => { httpsWarn.hidden = true; }, 6000);
+          return;
+        }
+      }
       mode = next;
       if (mode === 'ar') {
-        // Lazy-activate AR components (need secure context + camera)
         rig3d.setAttribute('visible', 'false');
         rigAR.setAttribute('visible', 'true');
         if (!arActivated) {
           scene.setAttribute('arjs', 'sourceType: webcam; detectionMode: mono_and_matrix; matrixCodeType: 3x3; debugUIEnabled: false;');
           arActivated = true;
         }
-        btnMode.textContent = 'AR mode';
+        btnMode.textContent = 'Switch to 3D';
         btnMode.setAttribute('aria-pressed', 'true');
         nudge('ar', 'Point your camera at a <strong>Hiro marker</strong>. Printed or shown on another screen both work.');
       } else {
         rigAR.setAttribute('visible', 'false');
         rig3d.setAttribute('visible', 'true');
-        btnMode.textContent = '3D preview';
+        btnMode.textContent = 'Switch to AR';
         btnMode.setAttribute('aria-pressed', 'false');
       }
     }
@@ -384,7 +451,7 @@
     // AI companion — lightweight rule-based steward.
     // Not a real LLM call: local, private, deterministic tips that unlock as the user progresses.
     const tips = {
-      welcome: 'Hey — I\'m your <strong>AR guide</strong>. Drag to rotate, or hit <strong>3D preview</strong> up top to switch to <strong>AR mode</strong>.',
+      welcome: 'Hey — I\'m your <strong>AR guide</strong>. Drag to rotate, drop a <strong>.glb</strong> onto the page, or hit <strong>Switch to AR</strong> up top.',
       ar: 'In AR, look for a <strong>Hiro marker</strong> through your camera. No marker handy? Open it on another screen: <a href="https://stemkoski.github.io/AR-Examples/markers/hiro.png" target="_blank" rel="noopener">hiro.png</a>.',
       load: 'Have your own GLB? Append <strong>?model=YOUR_URL</strong> to this page. Host must allow CORS.',
       share: 'Happy with it? The URL (including <code>?model=</code>) is your shareable link.',
@@ -410,6 +477,57 @@
 
     // First-run companion hint
     setTimeout(() => { if (!seen) nudge('welcome'); }, 800);
+
+    // ---- Load model: file picker + drag & drop ----
+    function loadFromFile(file) {
+      if (!file) return;
+      const ok = /\.(glb|gltf)$/i.test(file.name) || /gltf/i.test(file.type);
+      if (!ok) { showToast('Not a GLB/GLTF file', 3000); return; }
+      const url = URL.createObjectURL(file);
+      model3d.setAttribute('gltf-model', url);
+      modelAR.setAttribute('gltf-model', url);
+      showToast('Loading ' + file.name + '…');
+      nudge('loaded', 'Loaded <strong>' + file.name + '</strong>. The file never leaves your device.');
+    }
+    btnLoad.addEventListener('click', () => filePicker.click());
+    filePicker.addEventListener('change', (e) => loadFromFile(e.target.files && e.target.files[0]));
+
+    let dragDepth = 0;
+    const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; dropzone.hidden = false; });
+    window.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+    window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0) dropzone.hidden = true; });
+    window.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); dragDepth = 0; dropzone.hidden = true;
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      loadFromFile(f);
+    });
+
+    // ---- QR hand-off ----
+    function openQR() {
+      // Build the shareable URL. Object URLs are per-session — fall back to the current hosted URL without ?model.
+      const params = new URLSearchParams(location.search);
+      if (params.get('model') && params.get('model').startsWith('blob:')) params.delete('model');
+      if (mode === 'ar') params.set('mode', 'ar'); else params.delete('mode');
+      const share = location.origin + location.pathname + (params.toString() ? '?' + params.toString() : '');
+      qrCode.innerHTML = '';
+      try {
+        // eslint-disable-next-line no-undef
+        new QRCode(qrCode, { text: share, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.M });
+      } catch (_) {
+        qrCode.textContent = 'QR library not loaded (offline?). Copy the link below instead.';
+      }
+      qrUrl.textContent = share;
+      qrModal.hidden = false;
+    }
+    btnQR.addEventListener('click', openQR);
+    qrClose.addEventListener('click', () => { qrModal.hidden = true; });
+    qrCopy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(qrUrl.textContent); showToast('Link copied'); }
+      catch (_) { showToast('Copy failed — long-press the text to copy', 3000); }
+    });
+    qrModal.addEventListener('click', (e) => { if (e.target === qrModal) qrModal.hidden = true; });
 
     // Honor ?mode=ar
     if (startMode === 'ar') setMode('ar');
